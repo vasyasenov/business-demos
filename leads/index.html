@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Заявки: от формы до оплаты</title>
+<meta name="description" content="Рабочая модель: две формы сайта, Битрикс24 и оплата без потерь и дублей">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Заявки: от формы до оплаты</h1>
+  <p class="demo">Рабочая модель. Данные вымышленные, Битрикс24 и банк имитируются в вашем браузере. Настоящие телефоны не вводите.</p>
+</header>
+
+<section class="checks demo" aria-labelledby="ch">
+  <div class="head"><h2 id="ch">Проверки</h2><button id="runall" class="main">Запустить все</button></div>
+  <table><thead><tr><th>Что происходит</th><th>Что должно быть</th><th>Что получилось</th><th></th></tr></thead><tbody id="checks"></tbody></table>
+</section>
+
+<div class="cols">
+  <section class="site demo" aria-labelledby="st">
+    <h2 id="st">Сайт</h2>
+    <p class="hint">Человек пришёл по рекламе на первую страницу. Перейдите на другую и отправьте форму: метки сохранятся.</p>
+    <div class="browser">
+      <div class="addr" id="addr"></div>
+      <nav id="pages"></nav>
+      <div class="formtabs" id="formtabs" role="group" aria-label="Форма"></div>
+      <form id="form">
+        <label>Имя<input name="name" autocomplete="off" value="Ольга"></label>
+        <label>Телефон<input name="phone" type="tel" autocomplete="off" required value="+7 900 000-12-34"></label>
+        <label id="textrow">Вопрос<textarea name="text" rows="2">Подойдёт ли печь для казана на 12 литров?</textarea></label>
+        <button class="main">Отправить</button>
+        <button type="button" id="again" disabled>Отправить то же событие ещё раз</button>
+        <p id="sent" role="status"></p>
+      </form>
+    </div>
+  </section>
+
+  <main aria-labelledby="wp">
+    <div class="head">
+      <h2 id="wp">Рабочее место менеджера</h2>
+      <label class="switch demo"><input type="checkbox" id="crm" checked><span id="crmtext">Битрикс24 работает</span></label>
+    </div>
+    <div class="filters" id="filters" role="group" aria-label="Показать"></div>
+    <div id="alerts"></div>
+    <div id="leads"></div>
+  </main>
+</div>
+
+<div class="below">
+  <section aria-labelledby="lg"><h2 id="lg">Журнал ошибок</h2><div id="log" class="scroll"></div></section>
+  <section aria-labelledby="ru"><h2 id="ru">Кому достаются заявки</h2><div id="rules" class="scroll"></div></section>
+</div>
+<footer class="demo"><button id="reset">Вернуть исходные данные</button></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
