@@ -1,4 +1,4 @@
-import { MARKETS, keyOf, rowsOf } from './core.js';
+import { MARKETS, DEFAULT_MARKETS, keyOf, rowsOf } from './core.js';
 
 const FIELDS = {
   items: { sku: 'Артикул', name: 'Название', category: 'Категория', make: 'Производство, дней', ship: 'Доставка, дней', moq: 'Минимальная партия', step: 'Кратность', cost: 'Себестоимость, ₽' },
@@ -9,9 +9,9 @@ export const KINDS = { items: 'Артикулы', daily: 'Продажи и ос
 export const fieldsOf = (kind) => FIELDS[kind];
 export const OPTIONAL = { items: ['name', 'category', 'ship', 'step', 'cost'], daily: [], transit: ['sent', 'received'] };
 const GUESS = {
-  date: /^дата|^день|date/, sku: /артикул|sku|код товара/, mp: /площад|маркетплейс|магазин|канал/, sold: /прода|заказ|sold/, stock: /остат|stock/,
-  name: /назван|наимен|товар$/, category: /категор|группа/, make: /производ|изготов/, ship: /доставк|логист/, moq: /миним|moq/, step: /кратн|короб/, cost: /себестоим|цена|стоимость/,
-  qty: /колич|кол-во|шт/, sent: /отправ|отгруж|дата заказа/, due: /ожида|приход|план/, received: /принят|получен|факт/,
+  date: /^дата|^день|date/, sku: /артикул|sku|код товара/, mp: /площад|маркетплейс|магазин|канал/, sold: /прода|заказ|sold/, stock: [/остат.*кон|конец.*остат/, /остат|stock/],
+  name: /назван|наимен|товар$/, category: /категор|группа/, make: /производ|изготов/, ship: /доставк|логист/, moq: /миним|мин\.|moq/, step: /кратн|короб/, cost: /себестоим|цена|стоимость/,
+  qty: /колич|кол-во|шт/, sent: /отправ|отгруж|дата заказа/, due: /ожида|приход|прибыт|план/, received: /принят|получен|факт/,
 };
 
 const low = (v) => String(v ?? '').trim().toLowerCase();
@@ -19,13 +19,14 @@ export function autoMap(t) {
   const map = {}, used = new Set();
   for (const f of Object.keys(FIELDS[t.kind])) {
     let i = t.head.findIndex((h, k) => !used.has(k) && low(h) === low(FIELDS[t.kind][f]));
-    if (i < 0) i = t.head.findIndex((h, k) => !used.has(k) && GUESS[f].test(low(h)));
+    for (const re of [GUESS[f]].flat()) if (i < 0) i = t.head.findIndex((h, k) => !used.has(k) && re.test(low(h)));
     map[f] = i; if (i >= 0) used.add(i);
   }
   return map;
 }
 function kindOf(name, head) {
-  const has = (re) => head.some((h) => re.test(low(h)));
+  const has = (re) => head.some((h) => [re].flat().some((x) => x.test(low(h))));
+  if (has(GUESS.moq) && has(GUESS.make)) return 'items';
   if (/поставк|в пути/.test(low(name)) || (has(GUESS.qty) && has(GUESS.due))) return 'transit';
   if (has(GUESS.stock) && has(GUESS.sold)) return 'daily';
   if (has(GUESS.moq) || has(GUESS.make)) return 'items';
@@ -41,7 +42,11 @@ export function readBook(XLSX, wb) {
       const kind = kindOf(name, a[i]);
       if (!kind || a[i].filter((x) => low(x)).length < 3 || !a[i].some((h) => GUESS.sku.test(low(h)))) continue;
       const offset = wb.Sheets[name]['!ref'] ? XLSX.utils.decode_range(wb.Sheets[name]['!ref']).s.r : 0;
-      out.push({ name, kind, head: a[i].map((x) => String(x ?? '').trim()), body: a.slice(i + 1), first: offset + i + 2 }); break;
+      const t = { name, kind, head: a[i].map((x) => String(x ?? '').trim()), body: a.slice(i + 1), first: offset + i + 2 };
+      out.push(t);
+      // Поставка в пути бывает записана в той же строке, что и параметры артикула.
+      if (kind === 'items' && t.head.some((h) => /в пути/.test(low(h))) && t.head.some((h) => GUESS.due.test(low(h)))) out.push({ ...t, kind: 'transit', inline: true });
+      break;
     }
   }
   const order = ['items', 'daily', 'transit'];
@@ -61,24 +66,31 @@ function date(v) {
   const t = new Date(Date.UTC(+m[1], m[2] - 1, +m[3]));
   return t.getUTCMonth() === m[2] - 1 && t.getUTCDate() === +m[3] ? t / 864e5 : NaN;
 }
-function place(v) {
+function canon(v) {
   const s = low(v);
-  return /^(ozon|озон)/.test(s) ? MARKETS[0] : /^(wb|wildberries|вб|вайлдберриз)/.test(s) ? MARKETS[1] : null;
+  return /^(ozon|озон)/.test(s) ? DEFAULT_MARKETS[0] : /^(wb|wildberries|вб|вайлдберриз)/.test(s) ? DEFAULT_MARKETS[1] : String(v ?? '').trim();
+}
+// Каналы берём из таблицы продаж. Больше шести разных значений значит, что выбран не тот столбец.
+export function channelsOf(tables) {
+  const names = new Set();
+  for (const t of tables) if (t.kind === 'daily') { if (typeof t.map.mp === 'string') names.add(t.map.mp.slice(1)); else if (t.map.mp >= 0) for (const l of t.body) { const c = canon(l[t.map.mp]); if (c) names.add(c); } }
+  return names.size && names.size <= 6 ? [...names].sort((a, b) => a.localeCompare(b)) : null;
 }
 
 // map[поле] = номер столбца, -1 (нет) или '=Ozon', если весь файл с одной площадки.
-export function parseTable(t, map, known) {
+export function parseTable(t, map, known, markets = MARKETS) {
   const rows = [], errors = [], seen = new Map();
   t.body.forEach((line, i) => {
     if (!line.some((x) => String(x ?? '').trim() !== '')) return;
     const get = (f) => (typeof map[f] === 'string' ? map[f].slice(1) : map[f] >= 0 ? line[map[f]] : ''), bad = [];
     const num = (f, { min = 0, whole = true, def } = {}) => { const raw = get(f); if (def !== undefined && String(raw).trim() === '') return def; const n = number(raw); if (Number.isNaN(n)) bad.push(`«${FIELDS[t.kind][f]}»: нужно число`); else if (n < min) bad.push(`«${FIELDS[t.kind][f]}»: не меньше ${min}`); else if (whole && !Number.isInteger(n)) bad.push(`«${FIELDS[t.kind][f]}»: нужно целое число`); return n; };
     const dt = (f, empty) => { const raw = get(f); if (empty && String(raw).trim() === '') return null; const n = date(raw); if (Number.isNaN(n)) bad.push(`«${FIELDS[t.kind][f]}»: не похоже на дату`); return n; };
+    if (t.inline && !(number(get('qty')) > 0)) return;
     const sku = String(get('sku')).trim(); let r, key;
     if (!sku) bad.push('Нет артикула'); else if (t.kind !== 'items' && !known.has(sku)) bad.push(`Артикула ${sku} нет в списке`);
     if (t.kind === 'items') { r = { sku, name: String(get('name')).trim() || sku, category: String(get('category')).trim() || 'Без категории', make: num('make'), ship: num('ship', { def: 0 }), step: num('step', { min: 1, def: 1 }), moq: num('moq', { min: 1 }), cost: num('cost', { whole: false, def: 0 }) }; key = sku; }
     else {
-      const mp = place(get('mp')); if (!mp) bad.push('Площадка: нужен Ozon или Wildberries');
+      const c = canon(get('mp')), mp = markets.includes(c) ? c : null; if (!mp) bad.push(`Площадка: нужен ${markets.join(' или ')}`);
       if (t.kind === 'daily') { r = { date: dt('date'), sku, mp, sold: num('sold'), stock: num('stock') }; key = `${r.date}|${keyOf(sku, mp)}`; }
       else { r = { sku, mp, qty: num('qty', { min: 1 }), sent: dt('sent', true), due: dt('due'), received: dt('received', true) }; key = null; }
     }

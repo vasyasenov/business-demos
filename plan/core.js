@@ -6,7 +6,9 @@ export const ru = (d) => iso(d).split('-').reverse().join('.');
 const short = (d) => ru(d).slice(0, 5);
 const monthOf = (d) => new Date(d * 864e5).getUTCMonth();
 
-export const MARKETS = ['Ozon', 'Wildberries'];
+export const DEFAULT_MARKETS = ['Ozon', 'Wildberries'];
+export const MARKETS = [...DEFAULT_MARKETS]; // каналы текущих данных: в чужом файле они могут называться «А» и «Б»
+export const setMarkets = (names) => MARKETS.splice(0, MARKETS.length, ...(names?.length ? names : DEFAULT_MARKETS));
 export const DEFAULTS = {
   safetyDays: 10,   // страховой запас, дней спроса
   coverDays: 45,    // на сколько дней хватает партии после прихода

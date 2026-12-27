@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { day, ru, buildSeries, dayState, plan, planItem, check, backtest, asOf, lastDay, seasons, keyOf } from '../plan/core.js';
+import { day, ru, buildSeries, dayState, plan, planItem, check, backtest, asOf, lastDay, seasons, keyOf, setMarkets } from '../plan/core.js';
 import { demoData, rng } from '../plan/demo-data.js';
 
 const D = day('2026-06-30');
@@ -95,7 +95,7 @@ test('проверка на прошлом считается', () => {
 
 // ---- Excel ----
 import { readFileSync } from 'node:fs';
-import { readBook, makeTemplate, makeReport, autoMap, parseTable } from '../plan/excel.js';
+import { readBook, makeTemplate, makeReport, autoMap, parseTable, channelsOf } from '../plan/excel.js';
 import { rowsOf } from '../plan/core.js';
 const XLSX = new Function(readFileSync(new URL('../plan/vendor/xlsx.full.min.js', import.meta.url), 'utf8') + ';return XLSX')();
 const round = (wb) => XLSX.read(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), { type: 'array' });
@@ -118,4 +118,23 @@ test('Excel: ошибки названы по строкам, хорошие с�
 test('Excel: отчёт содержит даты, партию и причину, текст не становится формулой', () => {
   const p = plan(demo); p[0].name = '=1+1'; const wb = round(makeReport(XLSX, p)); const a = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false });
   assert.equal(a.length, 51); assert.ok(a[0].includes('Партия, шт')); assert.ok(!wb.Sheets[wb.SheetNames[0]].B2.f); assert.equal(a[1][1], '=1+1');
+});
+
+test('формат заказчика: каналы А и Б, остаток на начало и на конец, поставка в строке артикула', () => {
+  const serial = (s) => day(s) + 25569, H = ['Дата', 'Канал', 'Артикул', 'Продажи, шт.', 'Остаток на начало', 'Поступило за день', 'Остаток на конец'];
+  const hist = []; for (const mp of ['А', 'Б']) { let left = mp === 'А' ? 7 : 40; for (let i = 0; i < 14; i++) { const sold = Math.min(2, left); hist.push([serial('2026-10-01') + i, mp, 'K-1', sold, left, 0, left - sold]); left -= sold; } }
+  const par = [['K-1', 4, 20, 20, '2026-10-18', 'А'], ['K-2', 5, 30, 0, '', '']];
+  const sheets = { История: [['Условные данные'], H, ...hist], Параметры: [['Условные данные'], ['Артикул', 'Срок производства', 'Мин. партия', 'В пути, шт.', 'Дата прибытия', 'Канал'], ...par] };
+  const X = { utils: { sheet_to_json: (s) => s.a, decode_range: () => ({ s: { r: 0 } }) } }, wb = { SheetNames: Object.keys(sheets), Sheets: Object.fromEntries(Object.entries(sheets).map(([k, a]) => [k, { a, '!ref': 'A1' }])) };
+  const T = readBook(X, wb); for (const t of T) t.map = autoMap(t);
+  assert.deepEqual(T.map((t) => t.kind), ['items', 'daily', 'transit']); assert.equal(T[1].head[T[1].map.stock], 'Остаток на конец');
+  const mk = channelsOf(T); assert.deepEqual(mk, ['А', 'Б']);
+  const known = new Set(['K-1', 'K-2']), [i, d, t] = T.map((x) => parseTable(x, x.map, known, mk));
+  assert.deepEqual([i, d, t].map((x) => [x.rows.length, x.errors.length]), [[2, 0], [28, 0], [1, 0]]);
+  setMarkets(mk);
+  try {
+    const r = plan({ items: i.rows, series: buildSeries(d.rows), transit: t.rows }).find((x) => x.sku === 'K-1'), a = r.markets[0];
+    assert.equal(a.mp, 'А'); assert.equal(Math.round(a.level * 100) / 100, 2, 'неполный день не занижает спрос'); assert.equal(a.out, 10); assert.equal(a.usableDays, 3); assert.equal(a.inWay, 20);
+    assert.equal(r.group, 'today'); assert.ok(r.batch >= 20);
+  } finally { setMarkets(); }
 });
